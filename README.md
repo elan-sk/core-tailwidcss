@@ -5,7 +5,7 @@ https://github.com/elan-sk/core-tailwidcss.git
 
 **Slug:** `guia-core-css-tailwind`
 **Categoría:** Desarrollo Frontend
-**Última actualización:** Octubre 2025
+**Última actualización:** Octubre 2026
 
 ---
 
@@ -20,8 +20,11 @@ https://github.com/elan-sk/core-tailwidcss.git
 7. Sistema de Posicionamiento Absoluto
 8. Utilidades de Tamaño con Conversión Automática
 9. Sistema de Botones con Pseudo-elementos
-10. Herramientas de Debugging
-11. Fuentes Personalizadas
+10. Utilidad para Imágenes de Fondo
+11. Bordes y Radios
+12. Animaciones
+13. Herramientas de Debugging
+14. Fuentes Personalizadas
 
 ---
 
@@ -37,18 +40,27 @@ styles/
 ├── bases/
 │   ├── index.css          → Importa _base.css
 │   └── _base.css          → Estilos base del HTML
+├── index.dev.css          → Entrada de desarrollo: index.css + utilidades de test
+├── plugins/
+│   ├── index.css          → Registra los plugins JS con @plugin
+│   ├── variables.js       → Paleta de colores (fuente única de verdad)
+│   ├── functions.js       → Cálculo de contraste (WCAG) y utilidades de color
+│   ├── dark-bg-variants.js→ Detecta los roles oscuros y ajusta links/logos
+│   ├── text-colors.js     → Texto automático sobre fondos oscuros elegidos
+│   └── safelist.js        → Genera tailwind.config.js con la safelist
 ├── settings/
-│   ├── index.css          → Importa colores, containers, fonts, typography
-│   ├── _colors.css        → Sistema de colores semánticos
+│   ├── index.css          → Importa borders, containers, fonts, typography
+│   ├── _borders.css       → Escala de radios y borde de acento
 │   ├── _containers.css    → Sistema de containers responsive
 │   ├── _fonts.css         → Importación de fuentes
-│   └── _typography.css    → Escalas tipográficas
+│   └── _typography.css    → Escalas tipográficas y color de títulos
 ├── atoms/
 │   ├── index.css          → Importa _buttons.css
-│   └── _buttons.css       → Componentes de botones
+│   └── _buttons.css       → Botones, variante --alt y links
 ├── utilities/
 │   ├── index.css          → Importa utilidades varias
-│   ├── _decorateds.css    → Decoraciones (scrollbar, imágenes)
+│   ├── _animations.css    → Keyframes y animaciones registradas
+│   ├── _decorateds.css    → Decoraciones (scrollbar, imágenes, texto oculto)
 │   ├── _flex.css          → Utilidades de flexbox
 │   ├── _positions.css     → Sistema de posicionamiento
 │   ├── _sizes-rem.css     → Conversión px → rem
@@ -68,6 +80,16 @@ Este core extiende Tailwind CSS con:
 2. **Utilidades personalizadas (@utility)** - Crea clases nuevas que no existen en Tailwind
 3. **Capas organizadas (@layer)** - Controla la especificidad y el orden de los estilos
 4. **Componentes reutilizables** - Patrones comunes preconfigurados
+5. **Plugins JS (@plugin)** - La paleta vive en un objeto JS y los plugins calculan por contraste qué roles son oscuros y qué texto llevan
+
+### Archivos de Entrada
+
+| Archivo | Uso |
+|---|---|
+| `index.css` | Producción. Importa todo el core. |
+| `index.dev.css` | Desarrollo. Importa `index.css` + `utilities/_test`. |
+
+> Los plugins usan `import`/`export`: el `package.json` del proyecto debe tener `"type": "module"` (si no, Node avisa con *Failed to load the ES module*). `libraries/_swiper.css` importa `swiper/css`, así que el proyecto necesita tener `swiper` instalado.
 
 ---
 
@@ -120,82 +142,114 @@ Esto significa que:
 
 ### Arquitectura del Sistema
 
-El sistema de colores tiene **dos partes fundamentales**:
+El sistema de colores tiene **tres partes fundamentales**. Regla simple: **los roles claros usan el texto oscuro por defecto** (la herencia natural del `body`); **los roles oscuros pasan a texto blanco**, calculado por contraste. Nunca se escribe a mano qué rol es "oscuro".
 
-#### 1. Definición de Variables (@theme)
+#### 1. Definición de la Paleta (JS, no @theme)
 
-```css
-@theme {
-  /* Color de fondo */
-  --color-primary: #f6993f;
+Los hex de cada rol viven en un objeto JS (`plugins/variables.js`), que es la **fuente única de verdad**:
 
-  /* Color de texto que va SOBRE ese fondo */
-  --color-on-primary: #ffffff;
+```js
+export const textBasic = {
+  'black': '#1f2937', // Texto oscuro
+  'white': '#ffffff', // Texto claro
+}
+
+export const bgPrimaries = {
+  'primary-dk': '#e3342f',
+  'primary': '#f6993f',
+  'primary-lt': '#ffed4a',
 }
 ```
 
-**¿Por qué @theme?**
-- Define variables CSS globales
-- Tailwind las convierte automáticamente en clases: `bg-primary`, `text-on-primary`
-- Se puede acceder con `var(--color-primary)` en CSS personalizado
+El plugin de `variables.js` hace dos cosas:
+- Registra cada rol como `--color-{rol}` en `:root` → se puede usar `var(--color-primary)` en cualquier CSS
+- Lo suma a `theme.extend.colors` → Tailwind genera `bg-primary`, `text-primary`, `border-primary`, etc.
 
-#### 2. Aplicación Automática (@layer base)
+**¿Por qué JS y no @theme?**
+- Los plugins pueden **leer** los hex para calcular el contraste
+- El mismo objeto sirve para la safelist y como referencia para PHP/HTML
+- Ya no hace falta un `--color-on-{rol}` por cada color: el texto se calcula
 
-```css
-@layer base {
-  .bg-primary {
-    @apply text-on-primary  /* ⬅️ Magia aquí */
-  }
-}
+#### 2. Detección Automática de Roles Oscuros
+
+`dark-bg-variants.js` compara cada hex contra el blanco y el negro de `textBasic` con la fórmula de contraste WCAG (`functions.js`). Si el blanco contrasta igual o más, el rol es **oscuro** y entra en `darkBgRoles`:
+
+```js
+export const darkBgRoles = Object.keys(bgColors).filter((role) => {
+  const hex = bgColors[role];
+  return getContrastRatio(hex, textBasic.white) >= getContrastRatio(hex, textBasic.black);
+});
+```
+
+A cada `.bg-{rol oscuro}` le pone:
+- `--link-color: white` → los links sueltos se vuelven claros
+- `--logo-filter: brightness(0) invert(1)` → para que un logo oscuro se vea blanco (`filter: var(--logo-filter)`)
+
+Con la paleta genérica del core, los roles oscuros son: `primary-dk`, `tertiary-dk` y `tertiary`.
+
+#### 3. Texto Automático (@layer base) con `bg-color-selected`
+
+`text-colors.js` le pone el texto que más contraste da (`getTextColorForBg`) a cada rol oscuro. La regla exige **dos clases juntas**:
+
+```js
+darkBgRoles.forEach((role) => {
+  const onColor = getTextColorForBg(bgColors[role], textBasic.white, textBasic.black);
+  addBase({
+    [`.bg-color-selected.bg-${role}`]: {
+      'color': onColor,
+      '--heading-color': onColor,
+      '--border-accent-color': onColor,
+    },
+  });
+});
 ```
 
 **¿Qué hace esto?**
-Cuando aplicas `bg-primary` a un elemento, **automáticamente** también aplica `text-on-primary` al texto.
+Con `class="bg-primary-dk bg-color-selected"`, el texto, los títulos (`text-heading-color`) y los bordes de acento (`border-accent`) pasan a blanco solos. En los roles claros no se genera nada: el texto conserva su color.
 
-### Anatomía de un Color Completo
+**¿Por qué `bg-color-selected`?**
+El componente agrega esa clase **solo cuando el color lo eligió el editor desde el CMS** (en WordPress, por ejemplo, lo hace `resolve_bg_color_class()`). Así, el fondo por defecto de un componente nunca pisa el texto que el componente ya trae. Un `.bg-X` solo **no cambia el color del texto**.
 
-Veamos cómo funciona el color primario:
+### Los 3 Niveles de Color
+
+Títulos y bordes de acento usan una variable con *fallback*:
+
+| Nivel | Qué es | Ejemplo |
+|---|---|---|
+| **1. Marca** | El color por defecto del core | `text-heading-color` → `var(--color-primary)` |
+| **2. Fondo elegido** | Lo que pone `text-colors.js` con `.bg-color-selected.bg-{rol oscuro}` | `--heading-color: #ffffff` |
+| **3. Clase puntual** | Una utility escrita en el HTML gana siempre | `<h2 class="text-secondary">` |
 
 ```css
-/* 1. DEFINIMOS LAS VARIABLES */
-@theme {
-  --color-primary-dk: #e3342f;    /* Primario oscuro */
-  --color-primary: #f6993f;       /* Primario normal */
-  --color-primary-lt: #ffed4a;    /* Primario claro */
-
-  /* Textos que van sobre cada uno */
-  --color-on-primary-dk: #ffffff; /* Blanco sobre oscuro */
-  --color-on-primary: #ffffff;    /* Blanco sobre normal */
-  --color-on-primary-lt: #1f2937; /* Oscuro sobre claro */
+@utility text-heading-color {
+  @apply text-[var(--heading-color,var(--color-primary))];
 }
-
-/* 2. CONECTAMOS FONDO CON TEXTO */
-@layer base {
-  .bg-primary-dk { @apply text-on-primary-dk }
-  .bg-primary { @apply text-on-primary }
-  .bg-primary-lt { @apply text-on-primary-lt }
+@utility border-accent {
+  @apply border-[var(--border-accent-color,var(--color-primary-lt))];
 }
 ```
+
+Los `h1…h6` ya usan `text-heading-color` desde `bases/_base.css`.
 
 ### ¿Por Qué Este Sistema?
 
 **Problema anterior:**
 ```html
-<button class="bg-orange-500 text-white">
-  Acción
-</button>
+<section class="bg-orange-500 text-white">
+  Contenido
+</section>
 ```
 
-Si cambias `bg-orange-500` a `bg-blue-500`, debes también cambiar manualmente `text-white` a `text-gray-900` (porque el azul claro necesita texto oscuro).
+Si cambias `bg-orange-500` a `bg-yellow-200`, debes también cambiar manualmente `text-white` a `text-gray-900` (porque el amarillo claro necesita texto oscuro).
 
 **Solución actual:**
 ```html
-<button class="bg-primary">
-  Acción
-</button>
+<section class="bg-primary-dk bg-color-selected">
+  Contenido
+</section>
 ```
 
-El texto **se ajusta automáticamente** según el fondo. Si cambias el valor de `--color-primary` de naranja a azul claro, también cambias `--color-on-primary` de blanco a oscuro, ¡y todos los componentes se actualizan!
+El texto **se ajusta automáticamente** según el fondo. Si cambias el hex de `primary-dk` en `variables.js` y pasa de oscuro a claro (o al revés), el texto se recalcula solo en el próximo build. Nadie tiene que mantener una tabla de texto por rol.
 
 ### Nomenclatura Semántica
 
@@ -218,73 +272,93 @@ primary   dk (dark)
 
 ### Paleta Completa Explicada
 
-```css
-@theme {
-  /*=== PRIMARIOS ===*/
-  /* Usa estos para botones principales, headers, CTAs */
-  --color-primary-dk: #e3342f;
-  --color-primary: #f6993f;
-  --color-primary-lt: #ffed4a;
-
-  /*=== SECUNDARIOS ===*/
-  /* Usa estos para acciones secundarias, info adicional */
-  --color-secondary-dk: #38c172;
-  --color-secondary: #4dc0b5;
-  --color-secondary-lt: #3490dc;
-
-  /*=== TERCIARIOS ===*/
-  /* Usa estos para acentos, decoración, elementos menores */
-  --color-tertiary-dk: #6574cd;
-  --color-tertiary: #9561e2;
-  --color-tertiary-lt: #f66d9b;
-
-  /*=== FONDOS ===*/
-  --color-background: #f8fafc;  /* Fondo del body */
-  --color-surface: #f9f3ef;     /* Tarjetas, cards */
-  --color-outline: #f66d9b;     /* Bordes */
-
-  /*=== MENSAJES ===*/
-  --color-success: #22c55e;     /* Operación exitosa */
-  --color-info: #94a3b8;        /* Información neutral */
-  --color-error: #ef4444;       /* Errores, alertas */
+```js
+// plugins/variables.js
+export const bgPrimaries = { // Botones principales, headers, CTAs
+  'primary-dk': '#e3342f',
+  'primary': '#f6993f',
+  'primary-lt': '#ffed4a',
+}
+export const bgSecondaries = { // Acciones secundarias, info adicional
+  'secondary-dk': '#38c172',
+  'secondary': '#4dc0b5',
+  'secondary-lt': '#3490dc',
+}
+export const bgTertiaries = { // Acentos, decoración, elementos menores
+  'tertiary-dk': '#6574cd',
+  'tertiary': '#9561e2',
+  'tertiary-lt': '#f66d9b',
+}
+export const bgBackground = {
+  'background': '#f8fafc', // Fondo del body
+  'surface': '#f9f3ef',    // Tarjetas, cards
+  'outline': '#f66d9b',    // Bordes
+}
+export const bgMessages = {
+  'success': '#22c55e', // Operación exitosa
+  'info': '#94a3b8',    // Información neutral
+  'error': '#ef4444',   // Errores, alertas
 }
 ```
 
+> ⚠️ Si cambias la paleta y cambia la lista de roles oscuros, actualiza también la lista de fondos de la variante `--alt` en `atoms/_buttons.css` (ver Sistema de Botones).
+
+### Safelist
+
+`plugins/safelist.js` genera `tailwind.config.js` con las clases que **nunca aparecen literales** en el código (porque se arman desde el CMS):
+- `bg-{rol}` para todos los roles
+- `flex-grid-1…6` con `sm:`, `md:` y `lg:`
+
+```bash
+node core/plugins/safelist.js   # escribe ./tailwind.config.js en la carpeta desde donde se ejecuta
+```
+
+> ⚠️ En Tailwind v4 la opción `safelist` de un config JS **no se lee** (ni con `@config`). Lo que sí funciona es que Tailwind **escanee** ese archivo como fuente, porque las clases están escritas como texto:
+>
+> ```css
+> @import "./core/index.css";
+> @source "../tailwind.config.js"; /* ruta relativa a este CSS */
+> ```
+
 ### Ejemplos de Uso Real
 
-**Tarjeta con colores automáticos:**
+**Tarjeta sobre un rol claro (sin nada especial):**
 ```html
 <article class="bg-surface p-6 rounded-lg">
-  <!-- ⬆️ bg-surface aplica automáticamente text-on-surface -->
+  <!-- ⬆️ surface es claro: el texto se queda con el oscuro por defecto -->
 
-  <h3 class="text-h3 text-primary mb-4">
-    Título en color primario
+  <h3 class="text-h3 mb-4">
+    Título con text-heading-color (primary)
   </h3>
 
   <p class="text-base">
-    Este párrafo hereda text-on-surface automáticamente.
+    Este párrafo hereda el color del body.
     No necesité especificar el color del texto.
   </p>
 
-  <button class="bg-primary px-6 py-2 rounded-full">
-    <!-- ⬆️ bg-primary aplica automáticamente text-on-primary -->
-    Acción
-  </button>
+  <a href="#" class="btn-primary">
+    <span>Acción</span>
+  </a>
 </article>
 ```
 
 **Hero section que cambia de tema:**
 ```html
-<!-- Tema claro (texto oscuro automático) -->
+<!-- Tema claro (texto oscuro por defecto) -->
 <section class="bg-primary-lt py-16">
   <h1 class="text-h1">Título</h1>
-  <p>Texto automáticamente oscuro (#1f2937)</p>
+  <p>Texto oscuro (#1f2937)</p>
 </section>
 
-<!-- Tema oscuro (texto blanco automático) -->
-<section class="bg-primary-dk py-16">
-  <h1 class="text-h1">Título</h1>
+<!-- Tema oscuro elegido desde el CMS (texto blanco automático) -->
+<section class="bg-primary-dk bg-color-selected py-16">
+  <h1 class="text-h1">Título blanco</h1>
   <p>Texto automáticamente blanco (#ffffff)</p>
+</section>
+
+<!-- Fondo oscuro fijo del componente: el texto NO cambia solo -->
+<section class="bg-primary-dk text-white py-16">
+  <p>Aquí el color lo define el componente</p>
 </section>
 ```
 
@@ -351,52 +425,76 @@ La parte `2.4rem + 0.686vw` significa:
 ```css
 @theme {
   /* Cada tamaño es una función clamp() */
-  --text-h1: clamp(2.55rem, 2.4rem + 0.686vw, 3rem);     /* 41-48px */
-  --text-h2: clamp(2.125rem, 2rem + 0.571vw, 2.5rem);    /* 34-40px */
-  --text-h3: clamp(1.7rem, 1.6rem + 0.457vw, 2rem);      /* 27-32px */
-  --text-h4: clamp(1.488rem, 1.4rem + 0.4vw, 1.75rem);   /* 24-28px */
-  --text-header: clamp(1.275rem, 1.2rem + 0.343vw, 1.5rem); /* 20-24px */
-  --text-button: clamp(0.956rem, 0.9rem + 0.257vw, 1.125rem); /* 15-18px */
-  --text-base: clamp(0.903rem, 0.85rem + 0.243vw, 1.063rem); /* 14-17px */
-  --text-small: clamp(0.797rem, 0.75rem + 0.214vw, 0.938rem); /* 13-15px */
+  --text-h1: clamp(2.5rem, 2.151rem + 0.97vw, 3rem);         /* 40-48px */
+  --text-h2: clamp(2rem, 1.651rem + 0.97vw, 2.5rem);         /* 32-40px */
+  --text-h3: clamp(1.5rem, 1.151rem + 0.97vw, 2rem);         /* 24-32px */
+  --text-large: clamp(1.25rem, 1.075rem + 0.49vw, 1.5rem);   /* 20-24px */
+  --text-button: clamp(0.938rem, 0.806rem + 0.36vw, 1.125rem); /* 15-18px */
+  --text-base: clamp(0.938rem, 0.894rem + 0.12vw, 1rem);     /* 15-16px */
+  --text-small: clamp(0.75rem, 0.662rem + 0.24vw, 0.875rem); /* 12-14px */
 }
-
-/* Creamos las clases de utilidad */
-@utility text-h1 { font-size: var(--text-h1); }
-@utility text-h2 { font-size: var(--text-h2); }
-/* ... etc */
 ```
+
+> `text-large` reemplaza al antiguo `text-header`. `h4`, `h5` y `h6` no tienen clamp propio: reutilizan los tamaños `large`, `button` y `small` (ver abajo).
 
 ### Estilos Automáticos por Tipo
 
-El core aplica estilos predefinidos según el tipo de texto:
+Cada utility trae su estilo y **hereda el de la anterior con `@apply`**, cambiando solo el tamaño. Así toda la familia queda consistente sin repetir reglas:
+
+```css
+/* TÍTULOS: serif, negrita, centrado, balanceado */
+@utility text-h1 {
+  @apply font-serif text-balance text-center font-bold leading-tight mb-6;
+  font-size: var(--text-h1);
+}
+@utility text-h2 { @apply text-h1; font-size: var(--text-h2); }
+@utility text-h3 { @apply text-h2; font-size: var(--text-h3); }
+@utility text-h4 { @apply text-h3; font-size: var(--text-large); }
+@utility text-h5 { @apply text-h3; font-size: var(--text-button); }
+@utility text-h6 { @apply text-h3; font-size: var(--text-small); }
+
+/* LARGE Y BOTONES: sans, semi-negrita */
+@utility text-large { @apply font-sans font-semibold text-balance mb-6; font-size: var(--text-large); }
+@utility text-button { @apply text-large; font-size: var(--text-button); }
+
+/* TEXTO NORMAL: sans, peso normal */
+@utility text-base { @apply text-button font-normal text-wrap; font-size: var(--text-base); }
+@utility text-small { @apply text-base; font-size: var(--text-small); }
+```
+
+**Cadena de herencia:**
+```
+text-h1 → text-h2 → text-h3 → text-h4 / text-h5 / text-h6
+text-large → text-button → text-base → text-small
+```
+
+> Como son `@utility`, cualquier clase escrita después en el HTML (`text-left`, `mb-0`, `font-normal`) las sobrescribe.
+
+### Utilidades de Color de Texto
+
+| Clase | Color | Uso |
+|---|---|---|
+| `text-heading-color` | `var(--heading-color, var(--color-primary))` | Títulos. Pasa a claro sobre un fondo oscuro elegido (ver Sistema de Colores) |
+| `text-outline-color` | `var(--outline-color, var(--color-outline))` | Textos con el color de bordes/divisores |
+
+### Etiquetas HTML Base
+
+`bases/_base.css` aplica la tipografía a las etiquetas sin necesidad de clases:
 
 ```css
 @layer base {
-  /* TÍTULOS */
-  :is(.text-h1, .text-h2, .text-h3, .text-h4) {
-    @apply font-serif        /* Merriweather */
-           text-balance      /* Balancea líneas */
-           font-bold         /* Negritas */
-           leading-tight;    /* Interlineado ajustado */
-  }
+  h1 { @apply text-h1 text-heading-color; }
+  /* ... h2 a h6 igual */
+  * + :is(h1, h2, h3, h4, h5, h6) { @apply mt-6; }
 
-  /* HEADER Y BOTONES */
-  .text-header,
-  .text-button {
-    @apply font-sans         /* OpenSans */
-           font-semibold     /* Semi-negritas */
-           text-balance;     /* Balancea líneas */
-  }
-
-  /* TEXTO NORMAL */
-  :is(.text-base, .text-small) {
-    @apply font-sans         /* OpenSans */
-           text-pretty       /* Evita palabras huérfanas */
-           leading-normal;   /* Interlineado normal */
-  }
+  p { @apply mb-6 leading-relaxed text-base; }
+  :is(a, button) { @apply text-button underline; }
+  ol { @apply mb-4 pl-8 list-decimal; }
+  /* code, pre, blockquote, hr, table, th, td con estilos mínimos */
 }
 ```
+
+Por eso `<h2 class="text-h3">` funciona: la etiqueta conserva la semántica y la clase cambia el tamaño. Los headings van **sin `!important`** a propósito, para poder reestilizarlos puntualmente.
 
 ### 🛠️ Crear Nuevos Tamaños
 
@@ -691,14 +789,16 @@ flex: flex-grow flex-shrink flex-basis
 @utility flex-grid-3 {
   @apply flex flex-wrap;
   & > * {
-    flex: 0 1 calc(1 / 3 * 100%);  /* 33.33% cada uno */
+    flex: 0 0 calc(1 / 3 * 100%);  /* 33.33% cada uno */
+    min-width: 0;
   }
 }
 ```
 
-**¿Por qué `flex-shrink: 1` aquí?**
+**¿Por qué `flex: 0 0` y `min-width: 0`?**
 
-Permite que los elementos se encojan si el espacio es insuficiente, evitando overflow.
+- `flex-shrink: 0` → cada columna mide **exactamente** su fracción; no se encoge ni se acomoda distinto según el contenido.
+- `min-width: 0` → por defecto un hijo flex tiene `min-width: auto` (el ancho mínimo de su contenido). Con un texto largo ese mínimo supera el % asignado y el navegador salta de línea antes de tiempo, aunque las columnas sí cabían. Con `min-width: 0` el contenido se ajusta dentro de la columna.
 
 **⚠️ IMPORTANTE: Uso de Gap en flex-grid**
 
@@ -747,9 +847,43 @@ El `flex-grid-3` calcula que cada elemento ocupe exactamente `33.33%` del ancho.
 </div>
 ```
 
-**Alternativa para gap horizontal:**
+**Alternativa para gap horizontal: `flex-grid-gap-*`**
 
-Si necesitas espaciado horizontal, usa `padding` en los elementos hijos:
+Separa las columnas con `padding` repartido a cada lado de los hijos (la mitad a la izquierda y la mitad a la derecha) y las filas con `row-gap`. Así el ancho de cada columna sigue siendo exacto:
+
+```css
+@utility flex-grid-gap-* {          /* escala de Tailwind: 4 = 1rem */
+  row-gap: calc(var(--spacing) * --value(integer));
+  & > * {
+    padding-left: calc((var(--spacing) * --value(integer))/2);
+    padding-right: calc((var(--spacing) * --value(integer))/2);
+  }
+}
+
+@utility flex-grid-gap-px-* {       /* en px, convertido a rem */
+  row-gap: calc(--value(number) / 16 * 1rem);
+  & > * {
+    padding-left: calc((--value(number) / 16 * 1rem)/2);
+    padding-right: calc((--value(number) / 16 * 1rem)/2);
+  }
+}
+```
+
+```html
+<!-- 3 columnas con 1rem entre columnas y filas -->
+<div class="flex-grid-3 flex-grid-gap-4">
+  <div><div class="bg-surface p-4">Contenido</div></div>
+  <div><div class="bg-surface p-4">Contenido</div></div>
+  <div><div class="bg-surface p-4">Contenido</div></div>
+</div>
+
+<!-- Igual, en px -->
+<div class="flex-grid-3 flex-grid-gap-px-24">...</div>
+```
+
+> El padding se aplica al hijo directo, así que el fondo/borde va en un elemento **interno**, como en el ejemplo.
+
+**Alternativa manual:** usar `padding` en los elementos hijos:
 
 ```html
 <div class="flex-grid-3 gap-y-4">
@@ -768,7 +902,7 @@ Si necesitas espaciado horizontal, usa `padding` en los elementos hijos:
 ### 4. Personalizando Hijos con `basis`
 
 ```html
-<div class="flex-grid-4 gap-4">
+<div class="flex-grid-4 gap-y-4">
   <!-- Hijo normal: 25% -->
   <div>Normal</div>
 
@@ -796,7 +930,8 @@ Sobrescribe el `flex-basis` del padre:
 @utility flex-grid-* {
   @apply flex flex-wrap;
   & > * {
-    flex: 0 1 calc(1 / --value(integer) * 100%);
+    flex: 0 0 calc(1 / --value(integer) * 100%);
+    min-width: 0;
   }
 }
 ```
@@ -813,8 +948,33 @@ Sobrescribe el `flex-basis` del padre:
 </div>
 
 <!-- flex-grid-8 = 8 columnas -->
-<div class="flex-grid-8 gap-2">
+<div class="flex-grid-8 gap-y-2">
   <!-- 8 elementos por fila -->
+</div>
+```
+
+> `flex-grid-1` a `flex-grid-6` (con `sm:`, `md:` y `lg:`) están en la safelist, para poder armarlos desde un campo de columnas del CMS (ver Sistema de Colores → Safelist).
+
+### Columnas de Ancho Fijo con `flex-grid-px-*`
+
+Cuando cada columna debe medir un ancho fijo en px (convertido a rem), sin importar el contenedor:
+
+```css
+@utility flex-grid-px-* {
+  @apply flex flex-wrap;
+  & > * {
+    flex: 0 0 calc(--value(number) / 16 * 1rem);
+    min-width: 0;
+  }
+}
+```
+
+```html
+<!-- Cards de 280px que bajan de línea cuando no caben -->
+<div class="flex-grid-px-280 flex-grid-gap-px-24 justify-center">
+  <article>...</article>
+  <article>...</article>
+  <article>...</article>
 </div>
 ```
 
@@ -1327,34 +1487,85 @@ El core incluye utilidades que convierten píxeles a `rem` al vuelo:
 
 ### Anatomía de un Botón
 
-Los botones en este core usan una técnica avanzada con **pseudo-elementos** para crear efectos hover sofisticados.
+Los botones en este core usan una técnica avanzada con **pseudo-elementos** para crear efectos hover sofisticados, y **variables CSS** para cambiar sus colores en un solo lugar.
 
-### 1. Reset de Botones
+Hay tres botones: `btn-primary`, `btn-secondary` y `btn-tertiary`. Cada uno tiene su **variante `--alt`** para fondos oscuros.
+
+### 1. Variables de Color (`:root`)
+
+Al principio de `atoms/_buttons.css` hay un bloque `:root` con **todos** los colores de botones y links. Cada variable apunta a un `var(--color-{rol})` de la paleta (registrada por `variables.js`), así el hex nunca se duplica:
 
 ```css
-@layer components {
-  /* Reseteo básico para todos los botones y enlaces */
-  :where(a, button) {
-    @apply !no-underline      /* Sin subrayado */
-           text-button        /* Tamaño tipográfico */
-           !font-semibold     /* Semi-negritas */
-           text-outline;      /* Color de texto por defecto */
+:root {
+  /* Primary */
+  --btn-primary: var(--color-primary);              /* Relleno */
+  --btn-border-primary: var(--color-primary);       /* Borde */
+  --btn-on-primary: var(--color-white);             /* Texto */
+  --btn-hover-primary: var(--color-secondary-dk);   /* Relleno hover (::before) */
+  --btn-hover-border-primary: var(--color-secondary-dk);
+  --btn-hover-on-primary: var(--color-white);       /* Texto hover */
 
-    & span {
-      @apply z-10;  /* ⬅️ IMPORTANTE: pone el texto encima */
-    }
+  /* Secondary y Tertiary: mismo esquema */
+
+  /* Variante --alt (fondos oscuros) */
+  --btn-primary-alt: var(--color-background);
+  --btn-on-primary-alt: var(--color-primary);
+  /* ... */
+
+  /* Links sueltos */
+  --a-color: var(--color-secondary-dk);
+  --a-hover-color: var(--color-error);
+  --a-alt-color: var(--color-white);
+  --a-alt-hover-color: var(--color-tertiary);
+}
+```
+
+**Nomenclatura:**
+```
+--btn-[estado]-[parte]-[tipo]-[alt]
+        ↓        ↓       ↓      ↓
+      hover   border  primary  alt
+              on (texto)
+```
+
+**¿Por qué variables?**
+- ✅ Cambias un color reasignando **un valor**, sin buscar selector por selector
+- ✅ La variante `--alt` solo reasigna variables: no duplica reglas
+- ✅ El editor muestra la muestra del color y lo autocompleta
+
+### 2. Reset de Links y Botones
+
+```css
+@layer base {
+  /* Links y botones sueltos (sin clase .btn-*) */
+  :is(a, button):not(.btn-primary, .btn-secondary, .btn-tertiary) {
+    @apply !no-underline text-button !font-semibold transition-colors duration-100;
+    color: var(--link-color, var(--a-color)) !important;
+    &:hover { color: var(--a-hover-color) !important; }
+    & span { @apply z-10; }
+  }
+
+  /* Link claro a mano (sin fondo de rol) */
+  :is(a, button).a--alt {
+    color: var(--a-alt-color) !important;
+    &:hover { color: var(--a-alt-hover-color) !important; }
   }
 
   /* Estilos base compartidos */
   :is(.btn-primary, .btn-secondary, .btn-tertiary) {
-    @apply inline-flex      /* Flex para alinear contenido */
-           flex-center      /* Centra el contenido */
-           border-3         /* Borde de 3px */
-           px-6 py-2        /* Padding interno */
-           rounded-full     /* Bordes redondeados */
-           transition-all   /* Transiciones suaves */
-           duration-300     /* Duración 300ms */
-           max-w-px-400;    /* Máximo 400px */
+    @apply !no-underline
+           !border-3          /* Borde de 3px */
+           duration-500       /* Duración 500ms */
+           flex-center        /* Centra el contenido */
+           inline-flex        /* Flex para alinear contenido */
+           max-w-px-400       /* Máximo 400px */
+           px-px-27 py-px-12  /* Padding interno */
+           text-button
+           !font-semibold
+           transition-all     /* Transiciones suaves */
+           !rounded-full      /* Bordes redondeados */
+           ease-in-out;
+    & span { @apply z-10; }  /* ⬅️ IMPORTANTE: pone el texto encima */
   }
 }
 ```
@@ -1363,42 +1574,58 @@ Los botones en este core usan una técnica avanzada con **pseudo-elementos** par
 
 El botón tiene un pseudo-elemento `::before` que crece en hover. El `z-10` asegura que el texto del `<span>` quede **encima** del pseudo-elemento.
 
-### 2. Botón Primary (con efecto hover)
+**¿Por qué `--link-color`?**
+
+`dark-bg-variants.js` pone `--link-color: white` dentro de cualquier `.bg-{rol oscuro}`. Fuera de esos fondos la variable no existe y se usa el *fallback* `--a-color`. Así los links se leen bien sobre fondos oscuros sin clases extra.
+
+**¿Por qué tantos `!important`?**
+
+En un theme hijo de WordPress, el `reset.css` del theme padre suele definir `a { background-color: transparent }` o `button { border: …; border-radius: … }` **sin `@layer`**. En cascade layers, una regla sin capa le gana a cualquier regla con capa, aunque tenga menos especificidad. El `!important` es defensivo: si el theme no tiene ese problema, no hace daño. Si lo tiene (muy común, por ejemplo Hello Elementor), evita que el botón se vea transparente o sin forma.
+
+**¿Por qué el `:not(.btn-*)`?**
+
+Entre dos `!important`, la capa `base` le gana a `components` (con `!important` el orden de las capas se invierte). Sin el `:not()`, el color de link pisaría el color propio de cada botón.
+
+### 3. Botón Primary (con efecto hover)
 
 ```css
-@utility btn-primary {
-  @apply border-primary     /* Borde color primario */
-         bg-primary         /* Fondo color primario */
-         text-on-primary    /* Texto sobre primario */
-         relative;          /* Necesario para ::before */
+@layer components {
+  .btn-primary {
+    @apply relative;                                   /* Necesario para ::before */
+    background-color: var(--btn-primary) !important;
+    color: var(--btn-on-primary) !important;
+    border-color: var(--btn-border-primary) !important;
 
-  /* Pseudo-elemento para el efecto hover */
-  &:before {
-    @apply block              /* Es un elemento de bloque */
-           content-['']       /* Sin contenido, solo visual */
-           size-px            /* Tamaño inicial mínimo */
-           position-center    /* Centrado absoluto */
-           rounded-full       /* Redondo */
-           origin-center      /* Crece desde el centro */
-           duration-300       /* Duración de animación */
-           transition-all;    /* Transición suave */
-  }
+    /* Pseudo-elemento para el efecto hover */
+    &:before {
+      @apply block              /* Es un elemento de bloque */
+             content-['']       /* Sin contenido, solo visual */
+             duration-200       /* Duración de animación */
+             origin-center      /* Crece desde el centro */
+             position-center    /* Centrado absoluto */
+             size-px            /* Tamaño inicial mínimo */
+             rounded-full       /* Redondo */
+             transition-all     /* Transición suave */
+             ease-in-out;
+    }
 
-  /* Estados hover, active, focus */
-  &:hover, &:active, &:focus {
-    @apply text-on-primary-dk;  /* Cambia color de texto */
+    /* Estados hover, active, focus */
+    &:hover, &:active, &:focus {
+      color: var(--btn-hover-on-primary) !important;
 
-    &::before {
-      @apply aspect-square       /* Mantiene proporción */
-             bg-primary-dk;      /* Fondo oscuro */
-
-      /* Crece 10px más que el botón */
-      width: calc(100% + 10px);
-      height: calc(100% + 10px);
+      &::before {
+        @apply aspect-square size-[calc(100%_+_9px)];   /* Crece 9px más que el botón */
+        background-color: var(--btn-hover-primary);
+        border-color: var(--btn-hover-border-primary) !important;
+        border-style: solid;
+        border-width: 3px;      /* Con borde propio no desaparece si su relleno = fondo */
+      }
     }
   }
 }
 ```
+
+`btn-secondary` y `btn-tertiary` siguen el mismo esquema con sus variables. `btn-tertiary` tiene relleno neutro con borde y texto fijos: **siempre** muestra el borde.
 
 ### ¿Cómo funciona `position-center`?
 
@@ -1412,39 +1639,73 @@ transform: translate(-50%, -50%);
 
 Esto centra el pseudo-elemento. Al crecer desde `origin-center`, se expande uniformemente desde el centro.
 
-### 3. Adaptación Automática en Fondos Oscuros
+### Desglose del Efecto Hover
+
+**Estado normal:**
+```
+┌─────────────────┐
+│  [texto] ·      │  ← ::before es un punto de 1px
+└─────────────────┘
+```
+
+**Estado hover (200ms):**
+```
+┌─────────────────┐
+│  ◉◉◉◉◉◉◉◉◉◉◉◉  │  ← ::before crece y cubre todo
+│   [texto]       │  ← texto con z-10 queda encima
+└─────────────────┘
+```
+
+### 4. Variante `--alt` para Fondos Oscuros
+
+La variante `--alt` **solo reasigna las variables**. Se activa de dos formas:
 
 ```css
-@layer utilities {
-  :is(.bg-primary-dk, .bg-primary, .bg-error) {
-    & .btn-primary {
-      @apply border-on-primary   /* Borde blanco */
-             overflow-hidden;     /* Esconde el desbordamiento */
-    }
+@layer components {
+  .btn-primary--alt,                                                    /* 1. A mano */
+  :where(.bg-primary-dk, .bg-tertiary-dk, .bg-tertiary) .btn-primary {  /* 2. Sola, dentro de un fondo oscuro */
+    --btn-primary: var(--btn-primary-alt);
+    --btn-border-primary: var(--btn-border-primary-alt);
+    --btn-on-primary: var(--btn-on-primary-alt);
+    --btn-hover-primary: var(--btn-hover-primary-alt);
+    --btn-hover-border-primary: var(--btn-hover-border-primary-alt);
+    --btn-hover-on-primary: var(--btn-hover-on-primary-alt);
   }
+  /* Igual para .btn-secondary y .btn-tertiary */
 }
 ```
 
 **¿Qué hace esto?**
 
-Cuando el botón está dentro de un fondo oscuro, automáticamente cambia su borde a blanco para mantener contraste.
+Cuando el botón está dentro de un fondo oscuro, toma automáticamente sus colores `--alt` para mantener el contraste. `:where()` no suma especificidad, así que cualquier clase puntual le sigue ganando.
+
+> ⚠️ **La lista de fondos debe coincidir con `darkBgRoles`** (`plugins/dark-bg-variants.js`). Con la paleta genérica son `primary-dk`, `tertiary-dk` y `tertiary`. Si un proyecto cambia la paleta, hay que actualizar esta lista a mano.
+
+> ⚠️ **`.btn-{tipo}--alt` va siempre junto a `.btn-{tipo}`.** El modificador solo cambia variables; la forma, el relleno y el efecto hover los pone la clase base: `class="btn-secondary btn-secondary--alt"`.
 
 **Ejemplo:**
 ```html
 <!-- Botón en fondo claro -->
 <section class="bg-background">
-  <button class="btn-primary">
+  <a href="#" class="btn-primary">
     <span>Acción</span>
-    <!-- Borde naranja -->
-  </button>
+    <!-- Colores normales -->
+  </a>
 </section>
 
 <!-- Botón en fondo oscuro -->
 <section class="bg-primary-dk">
-  <button class="btn-primary">
+  <a href="#" class="btn-primary">
     <span>Acción</span>
-    <!-- Borde blanco automáticamente -->
-  </button>
+    <!-- Variante --alt automáticamente -->
+  </a>
+  <a href="#">Link claro automáticamente (--link-color)</a>
+</section>
+
+<!-- Fondo oscuro que no es un rol (imagen, video): --alt a mano -->
+<section class="bg-[url('../images/hero.jpg')] bg-cover">
+  <a href="#" class="btn-secondary btn-secondary--alt"><span>Ver más</span></a>
+  <a href="#" class="a--alt">Link claro</a>
 </section>
 ```
 
@@ -1469,25 +1730,35 @@ Cuando el botón está dentro de un fondo oscuro, automáticamente cambia su bor
 </button>
 ```
 
+### Personalización de Colores
+
+**Para cambiar colores, edita solo las variables del `:root` de `_buttons.css`:**
+
+```css
+:root {
+  --btn-primary: var(--color-tertiary);          /* Botón primario en tertiary */
+  --btn-border-primary: var(--color-tertiary);
+  --btn-hover-primary: var(--color-tertiary-dk);
+  --btn-hover-border-primary: var(--color-tertiary-dk);
+
+  --a-color: var(--color-primary-dk);            /* Links en primary-dk */
+}
+```
+
+**Todos los botones y links se actualizan** sin tocar el HTML ni los selectores.
+
 ### Ejemplo Completo con Estados
 
 ```html
 <div class="flex-container-px-16">
-  <!-- Estado normal -->
-  <button class="btn-primary">
-    <span>Normal</span>
-  </button>
+  <!-- Los tres tipos -->
+  <a href="#" class="btn-primary"><span>Primario</span></a>
+  <a href="#" class="btn-secondary"><span>Secundario</span></a>
+  <a href="#" class="btn-tertiary"><span>Terciario</span></a>
 
-  <!-- Estado hover (simular con :hover en CSS) -->
-  <button class="btn-primary hover">
-    <span>Hover</span>
-  </button>
-
-  <!-- En fondo oscuro -->
-  <div class="bg-primary p-6">
-    <button class="btn-primary">
-      <span>En fondo oscuro</span>
-    </button>
+  <!-- En fondo oscuro: --alt automático -->
+  <div class="bg-tertiary p-6">
+    <a href="#" class="btn-primary"><span>En fondo oscuro</span></a>
   </div>
 </div>
 ```
@@ -1508,11 +1779,17 @@ Esta utilidad personalizada está diseñada para trabajar con imágenes de fondo
   background-repeat: no-repeat;        /* No repite la imagen */
   background-size: 100%;               /* Cubre el 100% del espacio */
   display: block;                      /* Elemento de bloque */
-  font-size: 0;                        /* Oculta texto fallback */
   overflow: hidden;                    /* Esconde desbordamientos */
-  text-indent: -999999px;              /* Mueve texto fuera de vista */
+}
+
+/* Oculta el texto cuando se requiera (separado de bg-cover) */
+@utility text-hidden {
+  font-size: 0;
+  text-indent: -999999px;
 }
 ```
+
+> `bg-cover` ya **no oculta el texto**: eso pasó a `text-hidden`, para poder poner contenido visible sobre una imagen de fondo. Si solo quieres la imagen con texto alternativo oculto, combina las dos: `bg-cover text-hidden`.
 
 ### ¿Cómo Funciona?
 
@@ -1521,20 +1798,21 @@ Esta utilidad personalizada está diseñada para trabajar con imágenes de fondo
 - `background-repeat: no-repeat` → Evita que la imagen se repita
 - `background-size: 100%` → Hace que la imagen cubra todo el espacio disponible
 
-**Propiedades para ocultar texto:**
+**Propiedades para ocultar texto (`text-hidden`):**
 - `font-size: 0` → Reduce el tamaño del texto a 0
 - `text-indent: -999999px` → Mueve el texto fuera de la vista
-- `overflow: hidden` → Esconde cualquier contenido que se desborde
 
-Estas técnicas permiten mantener el texto en el HTML (para SEO y accesibilidad) pero ocultarlo visualmente cuando hay una imagen de fondo.
+**`overflow: hidden`** (en `bg-cover`) → Esconde cualquier contenido que se desborde
+
+Las técnicas de `text-hidden` permiten mantener el texto en el HTML (para SEO y accesibilidad) pero ocultarlo visualmente cuando hay una imagen de fondo.
 
 ### Uso con Tailwind
 
 Esta clase se usa **junto con** la utilidad de Tailwind `bg-[url('...')]`:
 
 ```html
-<!-- ✅ CORRECTO: Combinar ambas clases -->
-<div class="bg-[url('../images/hero.jpg')] bg-cover h-px-500">
+<!-- ✅ CORRECTO: Combinar ambas clases (+ text-hidden para ocultar el texto) -->
+<div class="bg-[url('../images/hero.jpg')] bg-cover text-hidden h-px-500">
   Texto alternativo para SEO
 </div>
 
@@ -1571,7 +1849,7 @@ Si necesitas URLs dinámicas, usa **estilos inline**:
 ```html
 <!-- ✅ SOLUCIÓN: Style inline con bg-cover -->
 <div
-  class="bg-cover h-px-500"
+  class="bg-cover text-hidden h-px-500"
   style="background-image: url('../images/<?= $imagen ?>');"
 >
   Texto alternativo
@@ -1580,7 +1858,7 @@ Si necesitas URLs dinámicas, usa **estilos inline**:
 <!-- Con JavaScript -->
 <div
   id="hero"
-  class="bg-cover h-px-400"
+  class="bg-cover text-hidden h-px-400"
 >
   Texto alternativo
 </div>
@@ -1592,7 +1870,7 @@ Si necesitas URLs dinámicas, usa **estilos inline**:
 
 <!-- Con Twig -->
 <div
-  class="bg-cover h-px-500"
+  class="bg-cover text-hidden h-px-500"
   style="background-image: url('{{ imagen }}');"
 >
   Texto alternativo
@@ -1604,15 +1882,13 @@ Si necesitas URLs dinámicas, usa **estilos inline**:
 **Hero section con imagen de fondo:**
 ```html
 <section class="bg-[url('../images/hero-bg.jpg')] bg-cover h-screen relative">
-  Hero Section
-
   <!-- Overlay oscuro -->
   <div class="position-full bg-primary-dk/60"></div>
 
   <!-- Contenido -->
   <div class="position-center z-10 text-center">
     <h1 class="text-h1 text-white mb-4">Bienvenido</h1>
-    <p class="text-header text-white mb-8">
+    <p class="text-large text-white mb-8">
       Subtítulo descriptivo
     </p>
     <button class="btn-primary">
@@ -1626,7 +1902,7 @@ Si necesitas URLs dinámicas, usa **estilos inline**:
 ```html
 <article class="relative rounded-lg overflow-hidden h-px-400">
   <!-- Imagen de fondo -->
-  <div class="bg-[url('../images/card-bg.jpg')] bg-cover position-full">
+  <div class="bg-[url('../images/card-bg.jpg')] bg-cover text-hidden position-full">
     Card con imagen de fondo
   </div>
 
@@ -1643,8 +1919,6 @@ Si necesitas URLs dinámicas, usa **estilos inline**:
 **Banner con contenido centrado:**
 ```html
 <div class="bg-[url('../images/banner.jpg')] bg-cover h-px-300 flex-center relative">
-  Banner Section
-
   <!-- Overlay -->
   <div class="position-full bg-primary/50"></div>
 
@@ -1664,7 +1938,7 @@ $imagenes = ['foto1.jpg', 'foto2.jpg', 'foto3.jpg'];
 <div class="flex-grid-3 gap-y-4">
   <?php foreach($imagenes as $img): ?>
     <div
-      class="bg-cover h-px-300 rounded-lg"
+      class="bg-cover text-hidden h-px-300 rounded-lg"
       style="background-image: url('../images/<?= $img ?>');"
     >
       <?= $img ?>
@@ -1677,23 +1951,23 @@ $imagenes = ['foto1.jpg', 'foto2.jpg', 'foto3.jpg'];
 
 ```html
 <!-- Con altura y redondeo -->
-<div class="bg-[url('../img/photo.jpg')] bg-cover h-px-400 rounded-lg">
+<div class="bg-[url('../img/photo.jpg')] bg-cover text-hidden h-px-400 rounded-lg">
   Foto
 </div>
 
 <!-- Con ancho y altura fijos -->
-<div class="bg-[url('../img/avatar.jpg')] bg-cover size-px-200 rounded-full">
+<div class="bg-[url('../img/avatar.jpg')] bg-cover text-hidden size-px-200 rounded-full">
   Avatar
 </div>
 
 <!-- Responsive: altura diferente por breakpoint -->
-<div class="bg-[url('../img/hero.jpg')] bg-cover
+<div class="bg-[url('../img/hero.jpg')] bg-cover text-hidden
             h-px-300 md:h-px-500 lg:h-screen">
   Hero responsive
 </div>
 
 <!-- Con aspect ratio -->
-<div class="bg-[url('../img/banner.jpg')] bg-cover aspect-video">
+<div class="bg-[url('../img/banner.jpg')] bg-cover text-hidden aspect-video">
   Banner 16:9
 </div>
 ```
@@ -1718,17 +1992,131 @@ Tailwind tiene su propia utilidad `bg-cover`, pero esta es diferente:
 - ✅ Posicionamiento centrado
 - ✅ Sin repetición
 - ✅ Tamaño al 100%
-- ✅ Ocultación de texto para SEO
 - ✅ Todo en una sola clase
+- ➕ Ocultación de texto para SEO con `text-hidden`
+
+---
+
+## 🔳 Bordes y Radios
+
+### Escala de Radios Propia
+
+`settings/_borders.css` **reemplaza** los `--radius-*` de Tailwind, así `rounded-*` queda atado a la escala del proyecto. Se ajustan los valores a la forma de cada marca:
+
+```css
+@theme {
+  --radius-none: 0px;
+  --radius-sm: 0.25rem;   /* 4px */
+  --radius-md: 0.375rem;  /* 6px */
+  --radius-lg: 0.5rem;    /* 8px */
+  --radius-xl: 0.75rem;   /* 12px */
+  --radius-2xl: 1rem;     /* 16px */
+  --radius-3xl: 1.5rem;   /* 24px */
+  --radius-full: 9999px;  /* pills y círculos */
+}
+```
+
+```html
+<article class="rounded-xl">Card con radio de 12px</article>
+<img class="rounded-full" src="avatar.jpg" alt="">
+```
+
+### Borde de Acento (`border-accent`)
+
+Pinta el borde con los **3 niveles de color** (ver Sistema de Colores):
+
+```css
+@utility border-accent {
+  @apply border-[var(--border-accent-color,var(--color-primary-lt))];
+}
+```
+
+- **Nivel 1:** `primary-lt` por defecto
+- **Nivel 2:** claro, cuando el editor eligió un fondo oscuro (`.bg-color-selected.bg-{rol oscuro}`)
+- **Nivel 3:** una clase `border-{color}` en el HTML
+
+```html
+<!-- Solo da el color: el grosor va aparte -->
+<div class="border-l-4 border-accent pl-4">Cita destacada</div>
+
+<section class="bg-primary-dk bg-color-selected">
+  <div class="border-2 border-accent">El borde pasa a blanco solo</div>
+</section>
+```
+
+---
+
+## ✨ Animaciones
+
+`utilities/_animations.css` define keyframes y los registra en `@theme`, así quedan disponibles como clases `animate-*` de Tailwind:
+
+| Clase | Efecto | Duración |
+|---|---|---|
+| `animate-fade-in` | Aparece (opacidad 0 → 1) | 0.3s |
+| `animate-fade-in-scale` | Aparece creciendo desde 0.8 | 0.3s |
+| `animate-fade-slow` | Aparece lento | 0.7s |
+| `animate-slide-up` | Sube y sale (`translateY(-100%)`) | 0.3s |
+| `animate-slide-down` | Baja y entra | 0.3s |
+
+```html
+<div class="animate-fade-in">Aparece al cargar</div>
+<header class="animate-slide-down">Header que entra</header>
+```
+
+### Animación al Hacer Scroll (`transition-scroll`)
+
+Anima a los **hijos** directos cuando entran en pantalla, con `animation-timeline` (CSS puro, sin JS):
+
+```css
+@utility transition-scroll {
+  & > * {
+    animation-fill-mode: both;
+    animation-name: show-scroll;          /* Sube 90px y pasa de 0.3 a 1 de opacidad */
+    animation-range: entry 0px cover 300px;
+    animation-timeline: --section;
+    view-timeline-axis: block;
+    view-timeline-name: --section;
+  }
+}
+```
+
+```html
+<section class="transition-scroll">
+  <article>Entra al hacer scroll</article>
+  <article>Entra al hacer scroll</article>
+</section>
+```
+
+> `animation-timeline` no funciona en todos los navegadores: donde no existe, los elementos simplemente se muestran sin animación.
+
+`reset-transition` quita la animación (`animation-name: none !important`) a un elemento puntual.
 
 ---
 
 ## 🧪 Herramientas de Debugging
 
-### 1. Test (Visualiza Jerarquía)
+> Las utilidades de test viven en `utilities/_test.css`. Para desarrollo usa `index.dev.css` como entrada (importa `index.css` + `_test`).
+
+### 1. Test (Borde Rojo Simple)
 
 ```css
 @utility test {
+  @apply !border-3 !border-red-500;
+}
+```
+
+La forma más rápida de ver dónde está y cuánto mide un elemento:
+
+```html
+<div class="flex-grid-3 test">...</div>
+```
+
+### 2. Test Des (Visualiza Jerarquía)
+
+> Antes se llamaba `test`. Ahora `test` es el borde simple y esta versión por niveles es `test-des` (descendientes).
+
+```css
+@utility test-des {
   @apply !border-3 !border-red-500;  /* Padre: rojo */
 
   & > * {
@@ -1762,7 +2150,7 @@ Visualiza la estructura del DOM con colores. Útil para detectar:
 
 **Uso:**
 ```html
-<section class="test">
+<section class="test-des">
   <div>  <!-- Rojo -->
     <article>  <!-- Amarillo -->
       <h2>Título</h2>  <!-- Verde -->
@@ -1774,7 +2162,7 @@ Visualiza la estructura del DOM con colores. Útil para detectar:
 </section>
 ```
 
-### 2. Test Responsive (Muestra Breakpoint Actual)
+### 3. Test Responsive (Muestra Breakpoint Actual)
 
 ```css
 @utility test-responsive {
@@ -1862,7 +2250,7 @@ before::before {
 </section>
 ```
 
-### 3. Test Son (Solo Hijos Directos)
+### 4. Test Son (Solo Hijos Directos)
 
 ```css
 @utility test-son {
@@ -1894,13 +2282,34 @@ Visualiza solo los hijos directos, útil para debuggear:
 </div>
 ```
 
+### 5. Test Copy (Icono para Copiar)
+
+Estilos para un icono de copiar al lado de un texto, usado en páginas de prueba de estilos (copiar una clase o un hex con un click). El copiado lo hace tu propio JS; el core solo da los estados visuales:
+
+```css
+@utility test-copy {
+  @apply relative hover:cursor-pointer;
+  & .copy-icon { @apply mx-0.5 text-gray-400 text-lg cursor-pointer transition select-none text-[16px]; }
+  & .copy-icon:hover { @apply text-blue-600; }
+  & .copy-icon.copied { @apply text-green-500; }   /* Clase que agrega el JS al copiar */
+}
+
+@utility test-copy-hidden { @apply hidden; }
+```
+
+```html
+<span class="test-copy">bg-primary <i class="copy-icon">⧉</i></span>
+```
+
 ### Cuándo Usar Cada Test
 
 | Herramienta | Úsala para... |
 |-------------|---------------|
-| `test` | Ver toda la estructura del DOM |
+| `test` | Ubicar rápido un elemento (borde rojo) |
+| `test-des` | Ver toda la estructura del DOM por niveles |
 | `test-responsive` | Verificar breakpoints y diseño responsive |
 | `test-son` | Debuggear layouts flex/grid |
+| `test-copy` | Páginas de prueba de estilos con copiado |
 
 **Recuerda:** Estas clases usan `!important` para sobrescribir cualquier estilo. **Quítalas antes de producción.**
 
@@ -2037,17 +2446,12 @@ src: url('../fonts/OpenSans-Bold.woff2') format('woff2'),
 Recuerda que las clases tipográficas ya tienen las fuentes asignadas:
 
 ```css
-@layer base {
-  /* Títulos usan serif automáticamente */
-  :is(.text-h1, .text-h2, .text-h3, .text-h4) {
-    @apply font-serif font-bold;
-  }
+/* Títulos usan serif automáticamente (h2…h6 heredan de text-h1) */
+@utility text-h1 { @apply font-serif font-bold /* ... */; }
 
-  /* Texto normal usa sans automáticamente */
-  :is(.text-base, .text-small) {
-    @apply font-sans;
-  }
-}
+/* Texto normal usa sans automáticamente (heredan de text-large) */
+@utility text-large { @apply font-sans font-semibold /* ... */; }
+@utility text-base { @apply text-button font-normal /* ... */; }
 ```
 
 Entonces:
@@ -2084,8 +2488,8 @@ Entonces:
 
     <!-- Precio -->
     <div class="flex items-center gap-2 mb-4">
-      <span class="text-header text-secondary font-bold">$99.99</span>
-      <span class="text-small line-through text-on-surface/50">$124.99</span>
+      <span class="text-large text-secondary font-bold">$99.99</span>
+      <span class="text-small line-through opacity-50">$124.99</span>
     </div>
 
     <!-- Botón -->
@@ -2097,7 +2501,7 @@ Entonces:
 ```
 
 **¿Qué técnicas usa?**
-- ✅ `bg-surface` con `text-on-surface` automático
+- ✅ `bg-surface` (rol claro) con el texto oscuro por defecto
 - ✅ `position-full` para imagen que cubre todo
 - ✅ `position-tl` para badge en esquina
 - ✅ Tamaños en píxeles (`h-px-300`, `p-px-24`)
@@ -2117,7 +2521,7 @@ Entonces:
         <h1 class="text-h1">
           Transforma tu Negocio con Nuestro Core CSS
         </h1>
-        <p class="text-header">
+        <p class="text-large">
           Sistema de diseño profesional que acelera tu desarrollo
           y garantiza consistencia visual.
         </p>
@@ -2151,7 +2555,7 @@ Entonces:
 ```
 
 **¿Qué técnicas usa?**
-- ✅ `bg-primary` aplica `text-on-primary` automáticamente
+- ✅ `bg-primary` es un rol claro: el texto queda oscuro sin clases extra (sobre un rol oscuro bastaría con agregar `bg-color-selected`)
 - ✅ `flex-grid-2` con responsive `lg:flex-grid-2`
 - ✅ `flex-container-px-24` organiza contenido con gap
 - ✅ `position-br` con márgenes negativos para efecto flotante
@@ -2167,7 +2571,7 @@ Entonces:
   <header class="bg-primary">
     <div class="container-full">
       <div class="flex justify-between items-center h-px-80 px-px-24">
-        <h1 class="text-header">Dashboard</h1>
+        <h1 class="text-large">Dashboard</h1>
         <button class="btn-primary">
           <span>Cerrar sesión</span>
         </button>
@@ -2266,7 +2670,7 @@ Entonces:
 
       <!-- Actions -->
       <div class="flex gap-4 justify-end">
-        <button class="btn-primary bg-surface border-outline text-on-surface hover:bg-outline">
+        <button class="btn-tertiary">
           <span>Cancelar</span>
         </button>
         <button class="btn-primary">
@@ -2533,7 +2937,7 @@ Entonces:
 ## 🔄 Flujo de Trabajo Recomendado
 
 ### 1. Planificación
-- Define los colores del proyecto en `_colors.css`
+- Define los colores del proyecto en `plugins/variables.js` y revisa que la lista de fondos oscuros de `atoms/_buttons.css` coincida con `darkBgRoles`
 - Ajusta breakpoints si es necesario en `_containers.css`
 - Verifica que las fuentes estén cargadas correctamente
 
@@ -2573,8 +2977,14 @@ Función CSS para crear valores fluidos entre un mínimo y máximo.
 ### Colores Semánticos
 Sistema de nomenclatura basado en el **rol** del color (primary, secondary) en lugar del color literal (blue, red).
 
-### ON Colors
-Colores de texto que van "sobre" (on) un color de fondo, garantizando contraste adecuado.
+### Roles Oscuros (`darkBgRoles`)
+Roles de la paleta cuyo hex contrasta más con blanco que con negro (fórmula WCAG). Se calculan solos en `dark-bg-variants.js`; reemplazan a los antiguos colores `on-*` escritos a mano.
+
+### bg-color-selected
+Clase que agrega el componente cuando el color de fondo lo eligió el editor desde el CMS. Junto a `bg-{rol oscuro}`, activa el texto, los títulos y los bordes claros.
+
+### Variante --alt
+Juego alternativo de variables `--btn-*` para botones sobre fondos oscuros. Se activa sola dentro de un fondo oscuro o a mano con `.btn-{tipo}--alt`.
 
 ### flex-basis
 Propiedad CSS que define el tamaño base de un elemento flex antes de distribuir espacio restante.
@@ -2679,9 +3089,30 @@ Crea un modal centrado con:
 
 ### Los colores no cambian cuando modifico las variables
 
-**Problema:** No reconstruiste el CSS después de cambiar `_colors.css`.
+**Problema:** No reconstruiste el CSS después de cambiar `plugins/variables.js` (los plugins JS solo se leen al compilar).
 
 **Solución:** Reinicia tu build process (ej: `npm run dev`).
+
+### El texto no cambia a blanco sobre un fondo oscuro
+
+**Problema:** Falta `bg-color-selected`. Un `.bg-X` solo no cambia el color del texto (a propósito, para no pisar el texto propio del componente).
+
+**Solución:**
+```html
+<!-- ❌ El texto conserva su color -->
+<section class="bg-primary-dk">...</section>
+
+<!-- ✅ Texto, títulos y border-accent pasan a claro -->
+<section class="bg-primary-dk bg-color-selected">...</section>
+```
+
+Si el rol no es oscuro según `darkBgRoles`, el texto se queda oscuro aunque tenga la clase: es lo esperado.
+
+### El botón no cambia a --alt en un fondo oscuro
+
+**Problema:** El fondo no está en la lista `:where(...)` de `atoms/_buttons.css`, o se cambió la paleta y la lista quedó desactualizada.
+
+**Solución:** Actualiza la lista para que coincida con `darkBgRoles`, o usa el modificador a mano: `class="btn-primary btn-primary--alt"`.
 
 ### El container no se centra
 
@@ -2772,7 +3203,7 @@ Este Core CSS te proporciona:
 
 ---
 
-**Versión:** 2.0
-**Última actualización:** Octubre 2025
+**Versión:** 3.0
+**Última actualización:** Octubre 2026
 **Autor:** [ELAN-SK](https://github.com/elan-sk)
 **Licencia:** Uso interno

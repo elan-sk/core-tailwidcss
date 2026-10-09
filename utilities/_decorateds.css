@@ -7,7 +7,6 @@
   scrollbar-color: var(--color-primary) var(--color-primary-lt);
 }
 
-
 /*======================================================
   IMÁGENES
 =======================================================*/
@@ -23,7 +22,12 @@
   background-repeat: no-repeat;
   background-size: 100%;
   display: block;
-  font-size: 0;
   overflow: hidden;
-  text-indent: -999999px;
 }
+
+/* Oculta el texto en caso de que se requiera */
+@utility text-hidden {
+  font-size: 0;
+  text-indent: -999999px
+}
+
