@@ -10,12 +10,12 @@
   --breakpoint-xl: 75rem;  /*xl:1200px*/
   --breakpoint-2xl: 87rem; /*2xl:1392px*/
 
-  /* Container max-widths */
-  --container-sm: 34rem;   /*sm:544px*/
-  --container-md: 45rem;   /*md:720px*/
-  --container-lg: 60rem;   /*lg:960px*/
-  --container-xl: 71rem;   /*xl:1136px*/
-  --container-2xl: 82rem;  /*2xl:1312px*/
+  /* Container max-widths: px, independent of the html font-size */
+  --container-sm: 544px;
+  --container-md: 720px;
+  --container-lg: 960px;
+  --container-xl: 1136px;
+  --container-2xl: 1312px;
 }
 
 /* Full width container */

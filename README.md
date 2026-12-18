@@ -565,13 +565,15 @@ Bootstrap usa containers con `max-width` fijos por breakpoint. Este core **repli
   --breakpoint-2xl: 1400px;
 
   /* Max-widths por breakpoint */
-  --container-sm: 540px;
+  --container-sm: 544px;
   --container-md: 720px;
   --container-lg: 960px;
-  --container-xl: 1140px;
-  --container-2xl: 1320px;
+  --container-xl: 1136px;
+  --container-2xl: 1312px;
 }
 ```
+
+Los anchos máximos van en `px` a propósito, no en `rem`. Si el proyecto achica la base del `html` en portátil (una «escala» o «zoom» del código), todo lo que está en `rem` se achica con ella; con los contenedores en `px`, los elementos cambian de tamaño pero el contenido sigue ocupando el mismo ancho de la pantalla. Las media queries en `rem` tampoco dependen de esa base: usan el tamaño de letra del navegador.
 
 ### Anatomía del Container Principal
 
