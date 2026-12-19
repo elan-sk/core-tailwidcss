@@ -575,11 +575,24 @@ Bootstrap usa containers con `max-width` fijos por breakpoint. Este core **repli
 
 Los anchos máximos van en `px` a propósito, no en `rem`. Si el proyecto achica la base del `html` en portátil (una «escala» o «zoom» del código), todo lo que está en `rem` se achica con ella; con los contenedores en `px`, los elementos cambian de tamaño pero el contenido sigue ocupando el mismo ancho de la pantalla. Las media queries en `rem` tampoco dependen de esa base: usan el tamaño de letra del navegador.
 
+### Ancho que ocupa el contenido (`--container-fill`)
+
+```css
+@layer base {
+  :root {
+    --container-fill: 90%;
+    @media (62rem <= width < 87rem) { --container-fill: 85%; }
+  }
+}
+```
+
+En portátil (entre `lg` y `2xl`) el contenido ocupa el 85 % de la pantalla en vez del 90 %: deja más aire a los lados sin achicar los elementos. Todas las utilidades `container*` lo usan. Para cambiar la proporción de un proyecto se cambia solo esta variable.
+
 ### Anatomía del Container Principal
 
 ```css
 @utility container {
-  @apply w-[90%] mx-auto px-4;  /* Base: 90% ancho, centrado */
+  @apply w-(--container-fill) mx-auto px-4;  /* 90 %, o 85 % en portátil */
 
   /* En cada breakpoint, aplica el max-width correspondiente */
   @media (width < 576px) {
@@ -605,7 +618,7 @@ Los anchos máximos van en `px` a propósito, no en `rem`. Si el proyecto achica
 
 **¿Qué hace esto?**
 
-1. El contenedor ocupa el **90% del ancho** de su padre
+1. El contenedor ocupa el **90% del ancho** de su padre, y el **85%** en portátil (entre `lg` y `2xl`)
 2. Se **centra horizontalmente** con `mx-auto`
 3. Tiene **padding lateral** de `1rem` (`px-4`)
 4. El **max-width** cambia según el tamaño de pantalla
@@ -615,7 +628,7 @@ Los anchos máximos van en `px` a propósito, no en `rem`. Si el proyecto achica
 ```css
 /* Container pequeño: solo crece hasta 540px */
 @utility container-sm {
-  @apply w-[90%] mx-auto px-4;
+  @apply w-(--container-fill) mx-auto px-4;
   @media (width >= 576px) {
     max-width: var(--container-sm);
   }
@@ -623,7 +636,7 @@ Los anchos máximos van en `px` a propósito, no en `rem`. Si el proyecto achica
 
 /* Container mediano: crece hasta 720px */
 @utility container-md {
-  @apply w-[90%] mx-auto px-4;
+  @apply w-(--container-fill) mx-auto px-4;
   @media (width >= 576px) { max-width: var(--container-sm); }
   @media (width >= 768px) { max-width: var(--container-md); }
 }

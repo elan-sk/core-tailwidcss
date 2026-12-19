@@ -18,12 +18,20 @@
   --container-2xl: 1312px;
 }
 
+/* Share of the screen the content fills: less on laptops so the sides breathe */
+@layer base {
+  :root {
+    --container-fill: 90%;
+    @media (62rem <= width < 87rem) { --container-fill: 85%; }
+  }
+}
+
 /* Full width container */
 @utility container-full { @apply w-full mx-auto px-4; }
 
 /* Responsive containers */
 @utility container {
-  @apply w-[90%] mx-auto px-4;
+  @apply w-(--container-fill) mx-auto px-4;
   @media (width < 36rem/*sm:576px*/) { max-width: var(--container-sm); }
   @media (width >= 36rem/*sm:576px*/) { max-width: var(--container-sm); }
   @media (width >= 48rem/*md:768px*/) { max-width: var(--container-md); }
@@ -33,25 +41,25 @@
 }
 
 @utility container-sm {
-  @apply w-[90%] mx-auto px-4;
+  @apply w-(--container-fill) mx-auto px-4;
   @media (width >= 36rem/*sm:576px*/) { max-width: var(--container-sm); }
 }
 
 @utility container-md {
-  @apply w-[90%] mx-auto px-4;
+  @apply w-(--container-fill) mx-auto px-4;
   @media (width >= 36rem/*sm:576px*/) { max-width: var(--container-sm); }
   @media (width >= 48rem/*md:768px*/) { max-width: var(--container-md); }
 }
 
 @utility container-lg {
-  @apply w-[90%] mx-auto px-4;
+  @apply w-(--container-fill) mx-auto px-4;
   @media (width >= 36rem/*sm:576px*/) { max-width: var(--container-sm); }
   @media (width >= 48rem/*md:768px*/) { max-width: var(--container-md); }
   @media (width >= 62rem/*lg:992px*/) { max-width: var(--container-lg); }
 }
 
 @utility container-xl {
-  @apply w-[90%] mx-auto px-4;
+  @apply w-(--container-fill) mx-auto px-4;
   @media (width >= 36rem/*sm:576px*/) { max-width: var(--container-sm); }
   @media (width >= 48rem/*md:768px*/) { max-width: var(--container-md); }
   @media (width >= 62rem/*lg:992px*/) { max-width: var(--container-lg); }
@@ -59,7 +67,7 @@
 }
 
 @utility container-2xl {
-  @apply w-[90%] mx-auto px-4;
+  @apply w-(--container-fill) mx-auto px-4;
   @media (width >= 36rem/*sm:576px*/) { max-width: var(--container-sm); }
   @media (width >= 48rem/*md:768px*/) { max-width: var(--container-md); }
   @media (width >= 62rem/*lg:992px*/) { max-width: var(--container-lg); }
