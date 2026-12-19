@@ -22,7 +22,7 @@
 @layer base {
   :root {
     --container-fill: 90%;
-    @media (62rem <= width < 87rem) { --container-fill: 85%; }
+    @media (62rem <= width < 87rem) { --container-fill: 80%; }
   }
 }
 

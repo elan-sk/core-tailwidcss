@@ -581,18 +581,18 @@ Los anchos máximos van en `px` a propósito, no en `rem`. Si el proyecto achica
 @layer base {
   :root {
     --container-fill: 90%;
-    @media (62rem <= width < 87rem) { --container-fill: 85%; }
+    @media (62rem <= width < 87rem) { --container-fill: 80%; }
   }
 }
 ```
 
-En portátil (entre `lg` y `2xl`) el contenido ocupa el 85 % de la pantalla en vez del 90 %: deja más aire a los lados sin achicar los elementos. Todas las utilidades `container*` lo usan. Para cambiar la proporción de un proyecto se cambia solo esta variable.
+En portátil (entre `lg` y `2xl`) el contenido ocupa el 80 % de la pantalla en vez del 90 %: deja más aire a los lados sin achicar los elementos. Todas las utilidades `container*` lo usan. Para cambiar la proporción de un proyecto se cambia solo esta variable.
 
 ### Anatomía del Container Principal
 
 ```css
 @utility container {
-  @apply w-(--container-fill) mx-auto px-4;  /* 90 %, o 85 % en portátil */
+  @apply w-(--container-fill) mx-auto px-4;  /* 90 %, o 80 % en portátil */
 
   /* En cada breakpoint, aplica el max-width correspondiente */
   @media (width < 576px) {
@@ -618,7 +618,7 @@ En portátil (entre `lg` y `2xl`) el contenido ocupa el 85 % de la pantalla en v
 
 **¿Qué hace esto?**
 
-1. El contenedor ocupa el **90% del ancho** de su padre, y el **85%** en portátil (entre `lg` y `2xl`)
+1. El contenedor ocupa el **90% del ancho** de su padre, y el **80%** en portátil (entre `lg` y `2xl`)
 2. Se **centra horizontalmente** con `mx-auto`
 3. Tiene **padding lateral** de `1rem` (`px-4`)
 4. El **max-width** cambia según el tamaño de pantalla
